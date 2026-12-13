@@ -43,7 +43,7 @@ def main():
             res["sni"] = "selfsigned/verify-fail"
         except Exception as e:
             res["sni"] = "%s" % type(e).__name__
-        rc, so, se = run("curl -sS -m 7 -o /dev/null -w 'code=%{http_code} redir=%{redirect_url}' -H 'Host: %s' http://%s/" % (h, TARGET), 10)
+        rc, so, se = run("curl -sS -m 7 -o /dev/null -w 'code=%%{http_code} redir=%%{redirect_url}' -H 'Host: %s' http://%s/" % (h, TARGET), 10)
         res["h80"] = (so or "") + (" " + se[:60] if se else "")
         out("%-26s SNI=%s | :80 %s" % (h, res["sni"], res["h80"]))
 
