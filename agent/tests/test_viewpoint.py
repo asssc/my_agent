@@ -1,8 +1,12 @@
 import socket
+import ssl
 import time
 import subprocess
+import hashlib
 
 TARGET = "94.130.37.40"
+HOSTS = ["sessional.nz", "www.sessional.nz", "app.sessional.nz", "staging.sessional.nz",
+         "app-staging.sessional.nz", "portal"]
 
 
 def out(*a):
@@ -17,72 +21,48 @@ def run(cmd, tmo=30):
         return -9, "", "timeout"
 
 
-def multistream(host, port):
-    """Speak libp2p multistream-select to fetch the peer id: strongest identity proof on :4001."""
-    try:
-        s = socket.create_connection((host, port), timeout=8)
-        s.settimeout(8)
-        s.sendall(b"\x13/multistream/1.0.0\n")
-        hdr = s.recv(2)
-        ln = hdr[0] if len(hdr) == 1 else (hdr[0] if hdr[0] < 128 else ((hdr[0] & 0x7F) << 7) | hdr[1])
-        body = s.recv(ln) if ln else b""
-        out("  ms-select reply:", repr(body[:60]))
-        s.sendall(b"\x11/ipfs/id/1.0.0\n")
-        hdr = s.recv(2)
-        ln = hdr[0] if len(hdr) == 1 else (hdr[0] if hdr[0] < 128 else ((hdr[0] & 0x7F) << 7) | hdr[1])
-        body = b""
-        while len(body) < ln:
-            chunk = s.recv(ln - len(body))
-            if not chunk:
-                break
-            body += chunk
-        out("  ms-id reply:", repr(body[:60]))
-        if body.strip() == b"/ipfs/id/1.0.0":
-            hdr = s.recv(2)
-            ln = hdr[0] if len(hdr) == 1 else (hdr[0] if hdr[0] < 128 else ((hdr[0] & 0x7F) << 7) | hdr[1])
-            data = b""
-            while len(data) < ln:
-                chunk = s.recv(ln - len(data))
-                if not chunk:
-                    break
-                data += chunk
-            out("  id payload len", len(data), "first bytes", data[:40].hex())
-            # protobuf: field1 (PublicKey) may hold peer id; also scan for base58-ish ASCII
-            printable = "".join(chr(c) if 32 <= c < 127 else "." for c in data[:120])
-            out("  id payload ascii:", printable)
-        s.close()
-        return True
-    except Exception as e:
-        out("  multistream failed:", type(e).__name__, str(e)[:100])
-        return False
-
-
 def main():
     out("=== ENV ===")
     out("utc", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     out("egress4", run("curl -s -m 8 https://api.ipify.org")[1])
 
-    out("=== DNS A/AAAA ===")
-    for h in ("trippyinj.xyz", "danvan.xyz", "sessional.nz"):
-        rc, so, se = run("getent ahostsv4 %s | head -2; getent ahostsv6 %s | head -2" % (h, h), 15)
-        out(h, "->", so.replace("\n", " | "))
+    out("=== PTR / rDNS ===")
+    rc, so, se = run("getent hosts %s" % TARGET, 10)
+    out("getent hosts:", so)
+    rc, so, se = run("python3 - <<'EOF'\nimport socket\nprint(socket.gethostbyaddr('%s'))\nEOF" % TARGET, 15)
+    out("gethostbyaddr:", so[:300])
 
-    out("=== :22 alternate ports + IPv6 ===")
-    for p in (22, 2222, 22222, 22022, 8022, 2022):
-        t0 = time.time()
+    out("=== :80 Host routing for sessional family ===")
+    for h in HOSTS:
+        rc, so, se = run("curl -sS -m 8 -o /dev/null -w 'code=%%{http_code} redir=%%{redirect_url} size=%%{size_download}' -H 'Host: %s' http://%s/" % (h, TARGET), 12)
+        if so:
+            out("H80", h, so, "|", se[:80])
+        else:
+            out("H80", h, "ERR", se[:120])
+
+    out("=== :443 SNI + mTLS test for sessional family ===")
+    for h in HOSTS:
         try:
-            s = socket.create_connection((TARGET, p), timeout=5)
-            s.settimeout(3)
-            b = s.recv(64)
-            s.close()
-            out("port %d open %dms banner %r" % (p, int((time.time() - t0) * 1000), b[:40]))
-        except OSError as e:
-            out("port %d %s %dms" % (p, type(e).__name__, int((time.time() - t0) * 1000)))
+            ctx = ssl.create_default_context()
+            with socket.create_connection((TARGET, 443), timeout=8) as s:
+                with ctx.wrap_socket(s, server_hostname=h) as ss:
+                    der = ss.getpeercert(binary_form=True)
+                    c = ss.getpeercert()
+                    out("SNI %s OK cn=%r issuer_cn=%r fp=%s" % (h, c.get("subject"), c.get("issuer"), hashlib.sha256(der).hexdigest()[:16]))
+                    out("   SAN", str(c.get("subjectAltName"))[:400])
+        except ssl.SSLCertVerificationError as e:
+            out("SNI %s CERTVERIFY %s" % (h, str(e)[:140]))
+        except Exception as e:
+            out("SNI %s FAIL %s %s" % (h, type(e).__name__, str(e)[:140]))
 
-    out("=== :4001 libp2p multistream identity ===")
-    t0 = time.time()
-    multistream(TARGET, 4001)
-    out("  elapsed", int((time.time() - t0) * 1000), "ms")
+    out("=== :443 real GET attempt (will reveal if mTLS is per-router) ===")
+    for h in HOSTS:
+        rc, so, se = run("curl -sS -m 10 --resolve %s:443:%s -o /tmp/o.txt -w 'code=%%{http_code} size=%%{size_download}' https://%s/ ; echo; head -c 250 /tmp/o.txt" % (h, TARGET, h), 20)
+        out("GET443", h, "=>", (so or se)[:400].replace("\n", " "))
+
+    out("=== reverse: what does 94 answer without any Host (TLS no-SNI)? ===")
+    rc, so, se = run("echo | timeout 12 openssl s_client -connect %s:443 -noservername 2>&1 | grep -E 'subject=|issuer=|alert|Verify return|Protocol:' | head -8" % TARGET, 20)
+    out(so[:600])
 
 
 def test_probe():
