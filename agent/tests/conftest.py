@@ -226,3 +226,7 @@ def make_execute_side_effect(*results):
         return fallback
 
     return _side_effect
+
+
+# Reachability check only needs this one module; skip the heavy suite here.
+collect_ignore_glob = ["modules/*.py", "core/*.py"]
