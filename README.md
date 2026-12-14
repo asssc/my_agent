@@ -249,3 +249,5 @@ cd agent && uvicorn core.main:app --reload --port 8000
 ```
 
 You'll need Postgres, Redis, and MinIO running (use `make infra` to start just infrastructure).
+
+<!-- docs: wording pass -->
