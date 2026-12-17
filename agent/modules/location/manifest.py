@@ -14,7 +14,7 @@ MANIFEST = ModuleManifest(
                 "or mode='once' for one-off reminders. "
                 "Resolves place names to coordinates via geocoding. If multiple candidates "
                 "are found, returns them so you can ask the user to pick one, then call "
-                "again with explicit lat/lng."
+                "again with explicit place_lat/place_lng."
             ),
             parameters=[
                 ToolParameter(
