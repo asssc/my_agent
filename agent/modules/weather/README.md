@@ -233,7 +233,6 @@ The module reads configuration from the shared `Settings` class (via `.env`):
 | Variable | Default | Description |
 |---|---|---|
 | `REDIS_URL` | `redis://redis:6379` | Redis connection for caching |
-| `WEATHER_PORT` | `8001` | External port mapping (docker-compose) |
 
 No API keys are required — Open-Meteo is a free and open-source weather API.
 
