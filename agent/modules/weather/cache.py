@@ -8,7 +8,7 @@ import structlog
 
 logger = structlog.get_logger()
 
-# Default TTLs in seconds
+# Default TTL values in seconds
 DEFAULT_TTLS: dict[str, int] = {
     "current": 600,     # 10 minutes
     "forecast": 3600,   # 1 hour
